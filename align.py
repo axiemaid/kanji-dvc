@@ -1,14 +1,14 @@
 """
-Alignment module — find kanji 郎 with rotation/scale, align to canonical frame.
+Alignment module — find kanji 郎 (translation + scale only), align to canonical frame.
 
-Corrects translation, scale, AND rotation so blob positions are directly
-comparable across images. This is the missing piece from the original
-kanji-finder pipeline.
+Rotation is NOT corrected here. It's handled at comparison time using all
+the dot patterns as alignment reference — hundreds of dots voting on the
+best angle is far more precise than one fuzzy template match.
 
 Usage:
     from align import find_kanji, align_to_reference
-    bbox, angle, scale, conf, method = find_kanji(img_bgr, templates_dir)
-    aligned = align_to_reference(img_bgr, bbox, angle, scale)
+    bbox, scale, conf, method = find_kanji(img_bgr, templates_dir)
+    aligned = align_to_reference(img_bgr, bbox)
 """
 
 import os
@@ -17,26 +17,22 @@ import cv2
 
 
 def find_kanji(img_bgr, templates_dir,
-               angle_range=(-20, 20), angle_step=2,
                scales=(0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.1, 1.2, 1.5, 2.0),
                max_dim=1920):
     """
-    Find kanji 郎 using multi-scale, multi-rotation template matching.
+    Find kanji 郎 using multi-scale template matching (no rotation search).
 
-    Searches the templates at multiple scales AND rotation angles to find
-    the best match. This gives us position, scale, AND rotation of the
-    kanji in the image — everything needed for full alignment.
+    Fast: 10 scales × N templates, no angle brute force.
+    Returns position and scale only. Rotation is left for comparison time.
 
     Args:
         img_bgr: Image as BGR numpy array (cv2 format)
         templates_dir: Directory with reference kanji crops (upright)
-        angle_range: (min, max) rotation angles to search (degrees, CCW positive)
-        angle_step: Step size for angle search (degrees)
         scales: Tuple of scale factors to try
+        max_dim: Max image dimension before downscaling (for speed)
 
     Returns:
         bbox: (x1, y1, x2, y2) kanji bounding box in original image
-        angle: float — rotation angle of kanji (degrees, positive = CCW)
         scale: float — scale factor of matched template
         confidence: float — match confidence (0–1)
         method: str — description of what matched
@@ -52,12 +48,10 @@ def find_kanji(img_bgr, templates_dir,
                            interpolation=cv2.INTER_AREA)
         h, w = gray.shape
 
-    best = None  # (score, bbox, angle, scale, method)
+    best = None  # (score, bbox, scale, method)
 
     if not os.path.exists(templates_dir):
-        return None, 0.0, 1.0, 0.0, 'no_templates'
-
-    angles = list(range(angle_range[0], angle_range[1] + 1, angle_step))
+        return None, 0.0, 0.0, 'no_templates'
 
     for tmpl_file in sorted(os.listdir(templates_dir)):
         if not tmpl_file.lower().endswith(('.png', '.jpg', '.jpeg')):
@@ -73,28 +67,19 @@ def find_kanji(img_bgr, templates_dir,
             if h < sh or w < sw:
                 continue
 
-            for angle in angles:
-                if angle == 0:
-                    rotated = scaled
-                else:
-                    M = cv2.getRotationMatrix2D((sw / 2.0, sh / 2.0), angle, 1.0)
-                    rotated = cv2.warpAffine(scaled, M, (sw, sh),
-                                             borderMode=cv2.BORDER_REPLICATE)
+            result = cv2.matchTemplate(gray, scaled, cv2.TM_CCOEFF_NORMED)
+            _, max_val, _, max_loc = cv2.minMaxLoc(result)
 
-                result = cv2.matchTemplate(gray, rotated, cv2.TM_CCOEFF_NORMED)
-                _, max_val, _, max_loc = cv2.minMaxLoc(result)
-
-                if best is None or max_val > best[0]:
-                    rh, rw = rotated.shape[:2]
-                    bbox = (max_loc[0], max_loc[1],
-                            max_loc[0] + rw, max_loc[1] + rh)
-                    best = (max_val, bbox, angle, s,
-                            f'{tmpl_file}@{s:.1f}x@{angle}deg')
+            if best is None or max_val > best[0]:
+                rh, rw = scaled.shape[:2]
+                bbox = (max_loc[0], max_loc[1],
+                        max_loc[0] + rw, max_loc[1] + rh)
+                best = (max_val, bbox, s, f'{tmpl_file}@{s:.1f}x')
 
     if not best:
-        return None, 0.0, 1.0, 0.0, 'no_match'
+        return None, 0.0, 0.0, 'no_match'
 
-    score, bbox, angle, scale, method = best
+    score, bbox, scale, method = best
 
     # Scale bbox back to original image coordinates if we downscaled
     if scale_down != 1.0:
@@ -103,7 +88,7 @@ def find_kanji(img_bgr, templates_dir,
                 int(x2 / scale_down), int(y2 / scale_down))
 
     if score < 0.4:
-        return None, angle, scale, score, method
+        return None, scale, score, method
 
     # Add 5% margin to bbox (in original coordinates)
     x1, y1, x2, y2 = bbox
@@ -113,26 +98,26 @@ def find_kanji(img_bgr, templates_dir,
     bbox = (max(0, x1 - mx), max(0, y1 - my),
             min(ow, x2 + mx), min(oh, y2 + my))
 
-    return bbox, float(angle), float(scale), float(score), method
+    return bbox, float(scale), float(score), method
 
 
-def align_to_reference(img_bgr, bbox, angle,
+def align_to_reference(img_bgr, bbox,
                        target_kanji_w=400, crop_size=1200):
     """
-    Transform image so kanji is centered, upright, and normalized in size.
+    Transform image so kanji is centered and normalized in size.
+
+    Corrects translation and scale ONLY. Rotation is left uncorrected —
+    it will be handled at comparison time by searching for the best
+    rotation between pattern pairs.
 
     Produces a crop_size × crop_size image where:
     - Kanji center is at (crop_size/2, crop_size/2)
-    - Kanji is upright (rotation corrected to 0°)
     - Kanji width is target_kanji_w pixels
-
-    All aligned crops share the same coordinate frame, so blob positions
-    are directly comparable without any per-image normalization.
+    - Image rotation is preserved (whatever angle the card was captured at)
 
     Args:
         img_bgr: Source image (BGR, cv2 format)
         bbox: (x1, y1, x2, y2) from find_kanji()
-        angle: Rotation angle from find_kanji() (degrees, positive = CCW)
         target_kanji_w: Target kanji width in pixels (default 400)
         crop_size: Output crop dimension in pixels (default 1200)
 
@@ -149,13 +134,9 @@ def align_to_reference(img_bgr, bbox, angle,
     # Scale factor to normalize kanji to target width
     sf = target_kanji_w / kw
 
-    # Build affine transform:
-    # 1. Rotate by -angle (correct detected rotation) centered on kanji
-    # 2. Scale by sf (normalize kanji size)
-    # 3. Translate kanji center to crop center
-    M = cv2.getRotationMatrix2D((cx, cy), -angle, sf)
-    M[0, 2] += crop_size / 2.0 - cx
-    M[1, 2] += crop_size / 2.0 - cy
+    # Build affine transform: scale + translate only (no rotation)
+    M = np.array([[sf, 0, crop_size / 2.0 - cx * sf],
+                  [0, sf, crop_size / 2.0 - cy * sf]], dtype=np.float64)
 
     aligned = cv2.warpAffine(img_bgr, M, (crop_size, crop_size),
                              flags=cv2.INTER_LINEAR,

@@ -53,8 +53,8 @@ def process_image(img_path, basename, templates_dir, verbose=False):
     h, w = img_bgr.shape[:2]
     print(f"  Processing {basename} ({w}x{h})...")
 
-    # Step 1: Find kanji with rotation
-    bbox, angle, scale, conf, method = find_kanji(img_bgr, templates_dir)
+    # Step 1: Find kanji (translation + scale only, no rotation)
+    bbox, scale, conf, method = find_kanji(img_bgr, templates_dir)
 
     if bbox is None:
         print(f"    FAILED: no kanji (conf={conf:.3f}, method={method})")
@@ -68,10 +68,10 @@ def process_image(img_path, basename, templates_dir, verbose=False):
     x1, y1, x2, y2 = bbox
     kw, kh = x2 - x1, y2 - y1
     print(f"    Kanji: bbox=[{x1},{y1},{x2},{y2}] ({kw}x{kh}) "
-          f"angle={angle}° scale={scale:.1f}x conf={conf:.3f}")
+          f"scale={scale:.1f}x conf={conf:.3f}")
 
-    # Step 2: Align to canonical frame
-    aligned = align_to_reference(img_bgr, bbox, angle,
+    # Step 2: Align to canonical frame (translation + scale only)
+    aligned = align_to_reference(img_bgr, bbox,
                                  target_kanji_w=TARGET_KANJI_W,
                                  crop_size=CROP_SIZE)
     ah, aw = aligned.shape[:2]
@@ -102,7 +102,6 @@ def process_image(img_path, basename, templates_dir, verbose=False):
         'aligned_size': [aw, ah],
         'kanji_bbox': [x1, y1, x2, y2],
         'kanji_size': [kw, kh],
-        'angle': angle,
         'scale': scale,
         'confidence': round(conf, 4),
         'method': method,
@@ -200,13 +199,13 @@ def main():
     # Print pair summary
     pairs = report.get('pairs_sorted', [])
     if pairs:
-        print(f"{'Pair':<55} {'NCC':>7} {'Yellow':>7} {'Mag':>7} {'Cyan':>7} {'Black':>7} {'Verdict':>10}")
-        print("-" * 110)
+        print(f"{'Pair':<55} {'NCC':>7} {'Angle':>7} {'Yellow':>7} {'Mag':>7} {'Cyan':>7} {'Black':>7} {'Verdict':>10}")
+        print("-" * 118)
         for p in pairs:
             pair_str = f"{p['a']} vs {p['b']}"
             if len(pair_str) > 53:
                 pair_str = pair_str[:50] + "..."
-            print(f"{pair_str:<55} {p['ncc']:>7.3f} {p['yellow_ncc']:>7.3f} "
+            print(f"{pair_str:<55} {p['ncc']:>7.3f} {p.get('angle', 0):>7.2f} {p['yellow_ncc']:>7.3f} "
                   f"{p['magenta_ncc']:>7.3f} {p['cyan_ncc']:>7.3f} {p['black_ncc']:>7.3f} "
                   f"{p['verdict']:>10}")
 

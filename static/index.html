@@ -247,11 +247,11 @@ function renderSidebar() {
 
   const procHtml = state.processed.map(p => {
     const r = state.results[p.name];
-    const angle = r && r.angle !== undefined ? `${r.angle}°` : '?';
+    const scale = r && r.scale !== undefined ? `${r.scale}x` : '?';
     const conf = r && r.confidence ? (r.confidence * 100).toFixed(0) + '%' : '?';
     return `<div class="file-item ${state.active === p.name ? 'active' : ''}" onclick="selectProcessed('${p.name}')">
       <img src="/output/${p.name}-pattern-yellow.png">
-      <div class="info"><div class="name">${p.name}</div><div class="meta">${angle} · ${conf}</div></div>
+      <div class="info"><div class="name">${p.name}</div><div class="meta">${scale} · ${conf}</div></div>
     </div>`;
   }).join('');
   $('#processedList').innerHTML = procHtml || '<p style="color:var(--dim);font-size:11px;padding:8px">Nothing processed</p>';
@@ -283,7 +283,7 @@ function renderGallery() {
   const cards = state.processed.map(p => {
     const r = state.results[p.name];
     const conf = r && r.confidence ? (r.confidence * 100).toFixed(0) + '%' : '?';
-    const angle = r && r.angle !== undefined ? `${r.angle}°` : '?';
+    const scale = r && r.scale !== undefined ? `${r.scale}x` : '?';
     const ps = r && r.pattern_stats || {};
     const yInfo = ps.yellow ? `Y:${ps.yellow.nonzero_pct}%` : '';
     const mInfo = ps.magenta ? `M:${ps.magenta.nonzero_pct}%` : '';
@@ -292,7 +292,7 @@ function renderGallery() {
       <div class="card-body">
         <div class="card-title">${p.name}</div>
         <div class="card-meta">
-          <span>${angle}</span><span>${conf}</span>
+          <span>${scale}</span><span>${conf}</span>
           <span class="color-dot y">${yInfo}</span>
           <span class="color-dot m">${mInfo}</span>
         </div>
@@ -332,8 +332,7 @@ function renderDetail(name) {
     <h2>${name}</h2>
     <div class="detail-stats">
       <div class="stat"><div class="label">Confidence</div><div class="value" style="color:var(--green)">${(r.confidence * 100).toFixed(1)}%</div></div>
-      <div class="stat"><div class="label">Angle</div><div class="value">${r.angle}°</div></div>
-      <div class="stat"><div class="label">Scale</div><div class="value">${r.scale}x</div></div>
+      <div class="stat"><div class="label">Scale</div><div class="value">${r.scale || '?'}x</div></div>
       <div class="stat"><div class="label">Aligned</div><div class="value">${r.aligned_size ? r.aligned_size[0] + 'px' : '?'}</div></div>
     </div>
     <div class="pattern-block" style="margin-bottom:12px">
@@ -409,6 +408,7 @@ async function renderComparison() {
         </div>
         <div class="cmp-metrics">
           <div class="cmp-metric"><span class="mlabel">NCC:</span><span class="mval" style="color:${p.ncc >= 0.5 ? 'var(--green)' : p.ncc >= 0.3 ? '#d29922' : 'var(--red)'}">${p.ncc}</span></div>
+          <div class="cmp-metric"><span class="mlabel">Angle:</span><span class="mval">${p.angle || 0}°</span></div>
           <div class="cmp-metric"><span class="mlabel">Yellow:</span><span class="mval" style="color:var(--yellow)">${p.yellow_ncc}</span></div>
           <div class="cmp-metric"><span class="mlabel">Magenta:</span><span class="mval" style="color:var(--magenta)">${p.magenta_ncc}</span></div>
           <div class="cmp-metric"><span class="mlabel">Cyan:</span><span class="mval" style="color:var(--cyan)">${p.cyan_ncc}</span></div>
