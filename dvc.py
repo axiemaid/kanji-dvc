@@ -33,6 +33,8 @@ from patterns import (extract_patterns, save_patterns, load_patterns,
                         create_pattern_map, create_overlay_map,
                         extract_fingerprint, fingerprint_vector, fingerprint_distance,
                         compare_fingerprints)
+from black_dots import (extract_dot_centers_highprecision, compare_dot_sets,
+                          dot_fingerprint)
 
 # Defaults
 ROOT = os.path.dirname(os.path.abspath(__file__))
@@ -103,6 +105,11 @@ def process_image(img_path, basename, templates_dir, verbose=False):
     fp = extract_fingerprint(patterns, mask)
     fp_vec = fingerprint_vector(fp) if fp else None
 
+    # Extract black dot centroids (lens-invariant fingerprint)
+    black_dots, grid_shape = extract_dot_centers_highprecision(
+        patterns['black'], mask)
+    print(f"    Black dots: {len(black_dots)} detected")
+
     result = {
         'basename': basename,
         'success': True,
@@ -120,6 +127,7 @@ def process_image(img_path, basename, templates_dir, verbose=False):
             'magenta_vs_k': fp.get('magenta_vs_k') if fp else None,
             'vector': fp_vec,
         } if fp else None,
+        'black_dot_count': len(black_dots),
     }
 
     if verbose:
@@ -230,6 +238,12 @@ def main():
 
     fp_report = compare_fingerprints(args.output, same_card_groups)
 
+    # Build group lookup for dot comparison labels
+    group_of = {}
+    for group_name, members in same_card_groups.items():
+        for m in members:
+            group_of[m] = group_name
+
     # Print fingerprint table
     print("FINGERPRINT TABLE (Y-vs-K dx, dy | M-vs-K dx, dy):")
     print(f"  {'Image':<40} {'Ydx':>8} {'Ydy':>8} {'Mdx':>8} {'Mdy':>8}")
@@ -267,6 +281,62 @@ def main():
                 print(f"  Suggested threshold: {s['suggested_threshold']}")
     else:
         print("Not enough images to compare.")
+
+    # Save dot sets for comparison
+    # Save black dot positions alongside patterns
+    import pickle
+    all_dots = {}
+    for n in sorted(results.keys()):
+        if results[n].get('black_dot_count', 0) > 0:
+            patterns_n, mask_n = load_patterns(args.output, n)
+            if patterns_n and 'black' in patterns_n:
+                dots, _ = extract_dot_centers_highprecision(patterns_n['black'], mask_n)
+                all_dots[n] = dots
+
+    # Black dot comparison
+    if len(all_dots) >= 2:
+        print(f"\n{'='*70}")
+        print(f"BLACK DOT COMPARISON — {len(all_dots)} images")
+        print(f"{'='*70}\n")
+
+        print(f"{'Pair':<55} {'Matched':>8} {'UnmA':>6} {'UnmB':>6} {'MeanDisp':>10} {'StdDisp':>10}")
+        print("-" * 100)
+
+        dot_names = sorted(all_dots.keys())
+        dot_pairs = []
+        for i, a in enumerate(dot_names):
+            for b in dot_names[i+1:]:
+                cmp = compare_dot_sets(all_dots[a], all_dots[b], max_distance=3.0)
+
+                # Determine label
+                ga = group_of.get(a, '')
+                gb = group_of.get(b, '')
+                label = 'same copy' if (ga and ga == gb) else ('different copy' if (ga and gb) else 'unknown')
+
+                dot_pairs.append({
+                    'a': a, 'b': b,
+                    'matched': cmp['matched'],
+                    'unmatched_a': cmp['unmatched_a'],
+                    'unmatched_b': cmp['unmatched_b'],
+                    'mean_displacement': cmp['mean_displacement'],
+                    'std_displacement': cmp['std_displacement'],
+                    'label': label,
+                })
+
+                pair_str = f"{a} vs {b}"
+                if len(pair_str) > 53: pair_str = pair_str[:50] + "..."
+                md = f"{cmp['mean_displacement']:.4f}" if cmp['mean_displacement'] is not None else "?"
+                sd = f"{cmp['std_displacement']:.4f}" if cmp['std_displacement'] is not None else "?"
+                print(f"{pair_str:<55} {cmp['matched']:>8} {cmp['unmatched_a']:>6} {cmp['unmatched_b']:>6} {md:>10} {sd:>10}")
+
+        # Sort by mean displacement
+        dot_pairs_sorted = sorted([p for p in dot_pairs if p['mean_displacement'] is not None],
+                                   key=lambda x: x['mean_displacement'])
+        print(f"\nSorted by mean displacement:")
+        for p in dot_pairs_sorted:
+            pair_str = f"{p['a']} vs {p['b']}"
+            if len(pair_str) > 53: pair_str = pair_str[:50] + "..."
+            print(f"  {pair_str:<55} disp={p['mean_displacement']:.4f}  matched={p['matched']}  [{p['label']}]")
 
     # Save full report
     report_path = os.path.join(args.output, 'comparison-report.json')
