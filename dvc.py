@@ -53,8 +53,8 @@ def process_image(img_path, basename, templates_dir, verbose=False):
     h, w = img_bgr.shape[:2]
     print(f"  Processing {basename} ({w}x{h})...")
 
-    # Step 1: Find kanji (translation + scale only, no rotation)
-    bbox, scale, conf, method = find_kanji(img_bgr, templates_dir)
+    # Step 1: Find kanji with rotation
+    bbox, angle, scale, conf, method = find_kanji(img_bgr, templates_dir)
 
     if bbox is None:
         print(f"    FAILED: no kanji (conf={conf:.3f}, method={method})")
@@ -68,10 +68,10 @@ def process_image(img_path, basename, templates_dir, verbose=False):
     x1, y1, x2, y2 = bbox
     kw, kh = x2 - x1, y2 - y1
     print(f"    Kanji: bbox=[{x1},{y1},{x2},{y2}] ({kw}x{kh}) "
-          f"scale={scale:.1f}x conf={conf:.3f}")
+          f"angle={angle:.1f}° scale={scale:.1f}x conf={conf:.3f}")
 
-    # Step 2: Align to canonical frame (translation + scale only)
-    aligned = align_to_reference(img_bgr, bbox,
+    # Step 2: Align to canonical frame (rotation + scale + translation)
+    aligned = align_to_reference(img_bgr, bbox, angle,
                                  target_kanji_w=TARGET_KANJI_W,
                                  crop_size=CROP_SIZE)
     ah, aw = aligned.shape[:2]
@@ -102,6 +102,7 @@ def process_image(img_path, basename, templates_dir, verbose=False):
         'aligned_size': [aw, ah],
         'kanji_bbox': [x1, y1, x2, y2],
         'kanji_size': [kw, kh],
+        'angle': round(angle, 2),
         'scale': scale,
         'confidence': round(conf, 4),
         'method': method,

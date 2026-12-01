@@ -204,6 +204,7 @@ async function selectFile(name) {
 
   const ps = result?.pattern_stats || {};
   const conf = result?.confidence ? (result.confidence * 100).toFixed(0) + '%' : '?';
+  const angle = result?.angle !== undefined ? result.angle + '°' : '?';
   const scale = result?.scale ? result.scale + 'x' : '?';
 
   function layerCard(title, imgPath, statKey, dotClass, full) {
@@ -222,7 +223,7 @@ async function selectFile(name) {
     <div class="header-bar">
       <div>
         <h1>${name}</h1>
-        <div class="meta">${result?.image_size?.[0] || '?'}×${result?.image_size?.[1] || '?'} · ${scale} · ${conf} conf</div>
+        <div class="meta">${result?.image_size?.[0] || '?'}×${result?.image_size?.[1] || '?'} · ${angle} · ${scale} · ${conf} conf</div>
       </div>
       <div><span class="badge badge-ok">PROCESSED</span></div>
     </div>
