@@ -169,7 +169,8 @@ def main():
 
     if not args.compare_only:
         # Process new images from inbox
-        extensions = ('.jpg', '.jpeg', '.png', '.bmp', '.webp', '.JPG', '.JPEG', '.PNG')
+        extensions = ('.jpg', '.jpeg', '.png', '.bmp', '.webp', '.heic', '.HEIC',
+                      '.JPG', '.JPEG', '.PNG', '.WEBP')
         inbox_files = [f for f in os.listdir(args.inbox)
                        if f.endswith(extensions) and not f.startswith('.')]
 
@@ -177,6 +178,7 @@ def main():
             print("No images in inbox/. Drop images and re-run.")
         else:
             print(f"Found {len(inbox_files)} image(s) in inbox/")
+            seen_basenames = set()
             for fname in sorted(inbox_files):
                 # Convert HEIC if needed
                 fpath = os.path.join(args.inbox, fname)
@@ -187,6 +189,11 @@ def main():
                     fname = os.path.basename(converted)
 
                 basename = os.path.splitext(fname)[0]
+                # Skip if already processed (e.g. both .HEIC and .jpg exist)
+                if basename in seen_basenames:
+                    continue
+                seen_basenames.add(basename)
+
                 result = process_image(fpath, basename, args.templates, args.verbose)
 
                 # Save result
@@ -213,9 +220,13 @@ def main():
     # IMG_004 = different physical card, same card code
     # phone-camera = same physical card as microscope ones, different capture device
     same_card_groups = {
-        'card_A': [n for n in results if n.startswith('microscope-') or n == 'phone-camera'],
-        'card_B': [n for n in results if n.startswith('IMG_004')],
+        'card_1': ['1a', '1b', '1c'],
+        'card_2': ['2a', '2b', '2c'],
+        'card_3': [n for n in results if n.startswith('microscope-') or n == 'phone-camera'],
+        'card_4': [n for n in results if n.startswith('IMG_004')],
     }
+    # Remove empty groups
+    same_card_groups = {k: v for k, v in same_card_groups.items() if v}
 
     fp_report = compare_fingerprints(args.output, same_card_groups)
 
