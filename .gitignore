@@ -1,0 +1,7 @@
+node_modules/
+output/
+inbox/*
+!inbox/.gitkeep
+.DS_Store
+__pycache__/
+*.pyc
