@@ -11,68 +11,81 @@ Determine whether halftone dot patterns can serve as a unique fingerprint for in
 ## How It Works
 
 ```
-Image → Find kanji 郎 (translation + scale only — fast, no rotation search)
-      → Align to canonical frame (translation + scale corrected, rotation preserved)
+Image → Find kanji 郎 (multi-scale, multi-rotation template matching)
+      → Align to canonical frame (rotation + scale + translation corrected)
       → Filter: background leveling → bilateral → contrast stretch → sharpen
       → Separate colors via LAB space (yellow, magenta, cyan, black channels)
-      → Extract per-color 2D pattern images (the fingerprint)
-      → Compare: rotation search + NCC correlation + plate registration offsets
+      → Extract per-color 2D pattern images
+      → Fingerprint: phase correlation of yellow-vs-K and magenta-vs-K → 4 numbers
+      → Compare: Euclidean distance between 4-number vectors
 ```
 
-Each color plate is extracted as a standalone 2D grayscale image. The pattern IS the fingerprint — no blob detection, no grid statistics, no dimensionality reduction.
+## The Fingerprint
 
-**Rotation is handled at comparison time**, not preprocessing. For each color pair, we search ±10° in 0.5° steps to find the angle that maximizes NCC. This uses ALL the dot data as alignment reference — hundreds of dots voting on the best angle is far more precise than guessing rotation from the kanji shape during template matching.
+The identity of a physical card is captured in **4 numbers**: the registration offsets of the yellow and magenta color plates against the black (K) plate.
 
-## What We Found
+```
+fingerprint = [Y_dx, Y_dy, M_dx, M_dy]
+```
 
-### Black channel is the strongest signal
-- 70% coverage, sharp dot edges, clear structure
-- Black halftone pattern visible beyond the kanji text itself
-- Best candidate for primary fingerprint
-- Consistently highest NCC in pairwise comparisons (0.24–0.69)
+- **Black is the anchor** — same on every copy of a card code, so it's the reference, not the identity
+- **Yellow-vs-K (dx, dy)** — where the yellow plate sits relative to black
+- **Magenta-vs-K (dx, dy)** — where the magenta plate sits relative to black
+- **Cyan dropped** — near-empty on these cards (~1% coverage)
+- Measured by phase correlation within each image (sub-pixel)
 
-### Yellow and magenta have real data
-- 11–14% nonzero coverage
-- Softer than black but usable
-- Plate registration offsets (yellow↔magenta, magenta↔black) show separation between same-card rescans and cross-card comparisons
+Two images are compared by the **Euclidean distance** between their 4-number vectors.
 
-### Cyan is nearly dead on these cards
-- ~1% nonzero — barely any cyan ink
-- Cross-color offsets involving cyan are garbage
-- Should be dropped from analysis for this card type
+## Results
 
-### Rotation search works
-- angle-1 vs straight-2 needed **6.0° rotation correction** → NCC jumped to 0.48 (black: 0.69)
-- straight-1 vs straight-2 needed only 1.5° — small angle, but pixel NCC still low
-- Confirms capture angles were genuinely different across scans
-- Per-color independent rotation search is more precise than single upfront guess
+### Fingerprint Table
 
-### Pixel-level NCC remains weak
-Even with perfect rotation correction, same-card rescans score 0.12–0.48 NCC. Individual halftone dots don't line up pixel-for-pixel between captures — sub-pixel position and size variations break direct correlation.
+| Image | Y dx | Y dy | M dx | M dy |
+|---|---|---|---|---|
+| IMG_004 (different card) | -1.346 | -1.752 | -0.010 | -0.022 |
+| microscope-angle-1 | 0.690 | 0.778 | -0.121 | 0.015 |
+| microscope-straight-1 | 0.923 | 1.322 | -0.087 | 0.018 |
+| microscope-straight-2 | 0.655 | 0.599 | -0.120 | 0.011 |
+| phone-camera | 0.054 | -0.271 | -0.201 | 0.243 |
 
-### Plate registration offsets are the promising signal
-Same-card rescans show sub-pixel offset stability; cross-card shows larger shifts:
+### Pairwise Distances
 
-| Metric | Same-card rescans | Cross-card |
+| Pair | Distance | Label |
 |---|---|---|
-| yellow↔magenta offset diff | 0.22px | 0.42–0.78px |
-| magenta↔black offset diff | 0.01–0.03px | 0.14–0.16px |
+| angle-1 vs straight-2 | 0.18 | same copy |
+| angle-1 vs straight-1 | 0.59 | same copy |
+| straight-1 vs straight-2 | 0.77 | same copy |
+| straight-2 vs phone-camera | 1.09 | same copy |
+| angle-1 vs phone-camera | 1.25 | same copy |
+| straight-1 vs phone-camera | 1.83 | same copy |
+| IMG_004 vs phone-camera | 2.06 | different copy |
+| IMG_004 vs straight-2 | 3.09 | different copy |
+| IMG_004 vs angle-1 | 3.25 | different copy |
+| IMG_004 vs straight-1 | 3.82 | different copy |
 
-This is physically what makes each print unique — the color plates are registered slightly differently on each physical print.
+### Separation
 
-## Architecture — Modular & Composable
+- **Same-copy range:** 0.18–1.83 (mean 0.95)
+- **Different-copy range:** 2.06–3.82 (mean 3.06)
+- **Gap:** 0.23 — groups don't overlap
+- **Suggested threshold:** 1.95
+
+The same-card pairs (including the tilted angle shot and phone camera capture) all cluster below 1.83. The different-card pair (IMG_004, same artwork but different physical print) starts at 2.06. Clear separation.
+
+## Architecture
 
 ```
 kanji-dvc/
 ├── server.cjs          # Express server (port 3061), API endpoints
-├── dvc.py              # Orchestrator: process inbox + compare
-├── align.py            # Kanji finding (translation + scale) + canonical frame alignment
+├── dvc.py              # Orchestrator: process inbox + fingerprint comparison
+├── align.py            # Kanji finding (multi-rotation) + canonical frame alignment
 ├── filters.py          # Preprocessing: level → bilateral → contrast → sharpen → LAB separation
-├── patterns.py         # Pattern extraction, storage, rotation search, correlation, visual maps
+├── patterns.py         # Pattern extraction, fingerprint, comparison, visual maps
 ├── compare.py          # Legacy grid/blob comparison (from kanji-finder)
 ├── blobs.py            # Legacy blob detection (from kanji-finder)
+├── templates/          # Kanji reference templates (microscope + phone)
 ├── static/
-│   └── index.html      # Dashboard UI
+│   └── index.html      # Dashboard UI (layer viewer)
 ├── inbox/              # Drop images here
 ├── output/             # All results land here
 └── README.md           # This file
@@ -81,31 +94,33 @@ kanji-dvc/
 ### Module Usage
 
 ```python
-# align.py — find kanji (fast, no rotation search) + align
+# align.py — find kanji with rotation + align
 from align import find_kanji, align_to_reference
-bbox, scale, conf, method = find_kanji(img_bgr, templates_dir)
-aligned = align_to_reference(img_bgr, bbox)  # translation + scale only
+bbox, angle, scale, conf, method = find_kanji(img_bgr, templates_dir)
+aligned = align_to_reference(img_bgr, bbox, angle)  # rotation corrected
 
 # filters.py — preprocessing chain
 from filters import full_pipeline
 channels, processed_rgb = full_pipeline(aligned_rgb)
 
-# patterns.py — extract + compare with rotation search
-from patterns import extract_patterns, correlate, create_pattern_map
+# patterns.py — extract patterns + fingerprint
+from patterns import extract_patterns, extract_fingerprint, fingerprint_distance
 patterns, mask = extract_patterns(aligned_rgb)
-# correlate() searches ±10° at 0.5° steps per color channel
-score = correlate(patterns_a, patterns_b, mask_a, mask_b)
-create_pattern_map(patterns, mask, 'map.png')
+fp = extract_fingerprint(patterns, mask)  # {yellow_vs_k: {dx, dy}, magenta_vs_k: {dx, dy}}
+dist = fingerprint_distance(fp_a, fp_b)   # Euclidean distance between 4-number vectors
 ```
 
 ### Key Design Decisions
 
-- **No rotation search during preprocessing** — just translation + scale. 10× faster than brute-force multi-rotation template matching. Rotation is handled at comparison time using all the dot data.
-- **Per-color independent rotation search** — each color pair gets its own optimal rotation angle. More precise than committing to one upfront guess from the kanji shape.
-- **Canonical 1200×1200 frame** — all images aligned to same coordinate space. Kanji centered at (600,600), width normalized to 400px.
-- **LAB color separation** — cleaner than RGB thresholding. Yellow = high B, magenta = high A, black = inverse L.
-- **Validity mask** — BORDER_CONSTANT (black fill) + mask excludes non-image regions from correlation. No border replication artifacts.
-- **Plate registration offsets** — phase correlation between color channels measures sub-pixel plate misregistration. This is physically what makes each print unique.
+- **Rotation corrected during alignment** — detected angle applied in the affine transform. Plate registration offsets are directional vectors; if a photo is tilted, every offset vector rotates with it. Correcting rotation upstream ensures all offsets are measured in a consistent upright frame.
+- **Three-stage angle search** — 0° fast pass → coarse ±20° in 2° steps → fine ±2° refinement at 0.5° steps. Always runs coarse search (not just fallback) because 0° can pass threshold but still be wrong.
+- **Black as anchor, not identity** — black layer is the same on every copy of a card code. Identity is HOW the color plates are registered against black, not black itself.
+- **4-number fingerprint** — Y-vs-K (dx,dy) + M-vs-K (dx,dy). Minimal, physically meaningful, directly measurable.
+- **Phase correlation** — sub-pixel offset measurement between color plates within a single image.
+- **Euclidean distance comparison** — simple, no weighting, no ML. The 4 numbers have similar scales.
+- **Canonical 1200×1200 frame** — kanji centered at (600,600), width normalized to 400px.
+- **LAB color separation** — L→black (inverted), A→magenta, B→yellow. Cleaner than RGB thresholding.
+- **Validity mask** — BORDER_CONSTANT + mask excludes non-image regions from all calculations.
 
 ## Dashboard
 
@@ -113,26 +128,24 @@ create_pattern_map(patterns, mask, 'map.png')
 
 | Tab | Description |
 |---|---|
-| Gallery | Grid of processed cards with aligned image + pattern stats |
-| Detail | Aligned image → pattern map (2×2) → overlay → individual color patterns |
-| Compare | All pairs sorted by NCC, per-color scores, best rotation angle, plate registration offset table |
-| Sidebar | Inbox (pending), Processed (with scale/confidence) |
-| Drag-drop | Drop images anywhere to upload |
+| Sidebar | Processed images with angle/confidence |
+| Detail | Aligned → pattern map (2×2) → overlay → 4 color channels → mask |
+| Drag-drop | Drop images anywhere to upload to inbox and auto-process |
 
 ## Output Files (per image)
 
 | File | Description |
 |---|---|
-| `<name>-aligned.png` | Image aligned to canonical 1200×1200 frame (kanji centered, normalized, rotation preserved) |
+| `<name>-aligned.png` | Image aligned to canonical 1200×1200 frame (rotation corrected) |
 | `<name>-patternmap.png` | 2×2 grid: each color channel as colored dots on dark background |
-| `<name>-overlay.png` | All colors combined on one image showing full halftone structure |
+| `<name>-overlay.png` | All colors combined on one image |
 | `<name>-pattern-yellow.png` | Yellow channel pattern (grayscale) |
 | `<name>-pattern-magenta.png` | Magenta channel pattern |
 | `<name>-pattern-cyan.png` | Cyan channel pattern |
 | `<name>-pattern-black.png` | Black channel pattern |
-| `<name>-mask.png` | Validity mask (white = real image content, black = border fill) |
-| `<name>-result.json` | Alignment info, pattern stats, confidence |
-| `comparison-report.json` | Full correlation matrix (with best angles) + plate offsets |
+| `<name>-mask.png` | Validity mask (white = real content) |
+| `<name>-result.json` | Alignment info, pattern stats, fingerprint vector, confidence |
+| `comparison-report.json` | Full fingerprint table + pairwise distances + summary |
 
 ## API Endpoints
 
@@ -141,7 +154,7 @@ create_pattern_map(patterns, mask, 'map.png')
 | GET | `/api/files` | List inbox + processed |
 | GET | `/api/image/:filename` | Serve inbox image |
 | POST | `/api/process-all` | Process all inbox images |
-| GET | `/api/compare` | Get comparison report |
+| GET | `/api/compare` | Get fingerprint comparison report |
 | POST | `/api/upload` | Upload file (drag-drop) |
 
 ## Dependencies
@@ -150,26 +163,42 @@ create_pattern_map(patterns, mask, 'map.png')
 
 **Python:** numpy, opencv-python, Pillow, scipy
 
-**Templates:** Uses kanji-finder's templates (`~/.openclaw/kanji-finder/templates/`)
-
 ## Status
 
-- [x] Alignment module (translation + scale — no rotation search)
+- [x] Alignment module (rotation + scale + translation)
 - [x] Filter pipeline (level → bilateral → contrast → sharpen → separate)
 - [x] Per-color pattern extraction + storage
-- [x] Pattern correlation with per-color rotation search (±10° at 0.5° steps)
-- [x] Plate registration offset measurement
+- [x] Fingerprint extraction (Y-vs-K, M-vs-K via phase correlation)
+- [x] Euclidean distance comparison
+- [x] Same-copy vs different-copy separation (gap = 0.23, no overlap)
 - [x] Visual pattern maps (2×2 grid + overlay)
-- [x] Dashboard
-- [ ] Focus on black channel as primary fingerprint
-- [ ] Drop cyan from analysis (negligible on these cards)
-- [ ] Collect multiple physical cards for real DVC test
-- [ ] Tune plate registration offset as primary comparison metric
-- [ ] Explore sub-pixel registration or frequency-domain correlation (pixel NCC too weak)
+- [x] Dashboard (layer viewer)
+- [x] New kanji templates from microscope captures
+- [ ] Calibration set: 3 physical cards × 4 photos each (12 images)
+- [ ] Threshold setting from calibration data
+- [ ] Sanity check: 0.5px artificial shift test
+- [ ] Sanity check: lens chromatic aberration test (kanji center vs corner)
+- [ ] Histogram visualization of same-copy vs different-copy distributions
+
+## Calibration Protocol
+
+To set a production threshold:
+
+1. **Collect**: 3 physical copies of the same card code, 4 photos each with small variations in tilt, position, and lighting (12 images total)
+2. **Process**: run all through the pipeline
+3. **Output**: table of 4 numbers per image, table of all pairwise distances labeled same-copy (18 pairs) or different-copy (48 pairs), histogram of both groups
+4. **Threshold**: if groups don't overlap, set threshold in the gap. If they overlap, add more measuring spots or a second feature.
+
+## Sanity Checks
+
+Before trusting results:
+
+1. **Shift test**: artificially shift the yellow channel of one image by 0.5px — confirm measured offset changes by 0.5px
+2. **Lens aberration test**: photograph one card with kanji at center of frame, then near corner — if offset changes, chromatic aberration is contributing and needs correction
 
 ## Context
 
-Follow-up to the kanji-finder project (`~/.openclaw/kanji-finder/`), which built initial halftone dot detection + grid fingerprinting. That project showed promising blob detection but grid-based comparison couldn't distinguish same-card rescans from different cards. This project pivots to direct pattern image correlation with comparison-time rotation search and plate registration offsets.
+Follow-up to the kanji-finder project (`~/.openclaw/kanji-finder/`), which built initial halftone dot detection + grid fingerprinting. That project showed promising blob detection but grid-based comparison couldn't distinguish same-card rescans from different cards. This project uses plate registration offsets as a 4-number fingerprint with clear same-copy/different-copy separation.
 
 ---
 

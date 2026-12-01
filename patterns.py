@@ -633,3 +633,182 @@ def create_overlay_map(patterns, mask, outpath):
             canvas[:, :, c] = channel.astype(np.uint8)
 
     Image.fromarray(canvas).save(outpath)
+
+
+# ============================================================
+# FINGERPRINT: 4-number identity vector per image
+# ============================================================
+
+def extract_fingerprint(patterns, mask=None):
+    """
+    Extract the identity fingerprint: registration offsets of yellow and
+    magenta against black (K).
+
+    Black is the anchor — same on every copy of a card code, so we don't
+    use black-only features. The identity is HOW the color plates are
+    registered against black, which is physically unique per print.
+
+    Returns 4 numbers:
+        yellow_vs_k: (dx, dy) — yellow plate offset from black
+        magenta_vs_k: (dx, dy) — magenta plate offset from black
+
+    Cyan is dropped (near-empty on these cards).
+    """
+    if 'black' not in patterns or ('yellow' not in patterns and 'magenta' not in patterns):
+        return None
+
+    black = patterns['black'].astype(np.float32)
+
+    def phase_offset(color_img):
+        """Sub-pixel offset via phase correlation."""
+        if color_img.shape != black.shape:
+            color_img = cv2.resize(color_img, (black.shape[1], black.shape[0]))
+        c = color_img.astype(np.float32)
+        (dx, dy), response = cv2.phaseCorrelate(c, black)
+        return round(float(dx), 3), round(float(dy), 3), round(float(response), 4)
+
+    fp = {}
+    if 'yellow' in patterns:
+        ydx, ydy, ypeak = phase_offset(patterns['yellow'])
+        fp['yellow_vs_k'] = {'dx': ydx, 'dy': ydy, 'peak': ypeak}
+    if 'magenta' in patterns:
+        mdx, mdy, mpeak = phase_offset(patterns['magenta'])
+        fp['magenta_vs_k'] = {'dx': mdx, 'dy': mdy, 'peak': mpeak}
+
+    return fp
+
+
+def fingerprint_vector(fp):
+    """Extract the 4-number vector from a fingerprint dict."""
+    if not fp:
+        return None
+    y = fp.get('yellow_vs_k', {})
+    m = fp.get('magenta_vs_k', {})
+    return [
+        y.get('dx', 0), y.get('dy', 0),
+        m.get('dx', 0), m.get('dy', 0),
+    ]
+
+
+def fingerprint_distance(fp_a, fp_b):
+    """
+    Euclidean distance between two 4-number fingerprint vectors.
+    """
+    va = fingerprint_vector(fp_a)
+    vb = fingerprint_vector(fp_b)
+    if not va or not vb:
+        return None
+    return round(float(np.sqrt(sum((a - b) ** 2 for a, b in zip(va, vb)))), 4)
+
+
+def compare_fingerprints(output_dir, same_card_groups=None):
+    """
+    Compare all fingerprints in a directory.
+
+    Outputs:
+        - Table of 4 numbers per image
+        - All pairwise Euclidean distances
+        - If same_card_groups provided, label each pair same/different copy
+
+    Args:
+        output_dir: Directory containing pattern images + JSON
+        same_card_groups: dict mapping group name to list of basenames
+            e.g. {'card_A': ['scan1', 'scan2', 'scan3'], ...}
+            If provided, pairs within the same group are labeled 'same copy',
+            cross-group pairs are 'different copy'.
+
+    Returns:
+        {
+            'fingerprints': {basename: {yellow_vs_k, magenta_vs_k, vector}},
+            'pairs': [{a, b, distance, label}],
+            'summary': {same_copy_range, different_copy_range, overlap}
+        }
+    """
+    # Load all fingerprints
+    names = []
+    for f in os.listdir(output_dir):
+        if f.endswith('-patterns.json'):
+            names.append(f.replace('-patterns.json', ''))
+    names = sorted(names)
+
+    fingerprints = {}
+    for n in names:
+        patterns, mask = load_patterns(output_dir, n)
+        if patterns:
+            fp = extract_fingerprint(patterns, mask)
+            if fp:
+                vec = fingerprint_vector(fp)
+                fingerprints[n] = {**fp, 'vector': vec}
+
+    # Build pairwise distances
+    pairs = []
+    name_list = sorted(fingerprints.keys())
+
+    # Build group lookup if provided
+    group_of = {}
+    if same_card_groups:
+        for group_name, members in same_card_groups.items():
+            for m in members:
+                group_of[m] = group_name
+
+    for i, a in enumerate(name_list):
+        for b in name_list[i+1:]:
+            dist = fingerprint_distance(
+                {'yellow_vs_k': fingerprints[a].get('yellow_vs_k'),
+                 'magenta_vs_k': fingerprints[a].get('magenta_vs_k')},
+                {'yellow_vs_k': fingerprints[b].get('yellow_vs_k'),
+                 'magenta_vs_k': fingerprints[b].get('magenta_vs_k')})
+            if dist is None:
+                continue
+
+            label = 'unknown'
+            if same_card_groups:
+                ga = group_of.get(a)
+                gb = group_of.get(b)
+                if ga and gb:
+                    label = 'same copy' if ga == gb else 'different copy'
+
+            pairs.append({
+                'a': a,
+                'b': b,
+                'distance': dist,
+                'label': label,
+                'a_vector': fingerprints[a]['vector'],
+                'b_vector': fingerprints[b]['vector'],
+            })
+
+    pairs.sort(key=lambda x: x['distance'])
+
+    # Summary
+    same_dists = [p['distance'] for p in pairs if p['label'] == 'same copy']
+    diff_dists = [p['distance'] for p in pairs if p['label'] == 'different copy']
+
+    summary = {
+        'image_count': len(fingerprints),
+        'pair_count': len(pairs),
+        'same_copy_count': len(same_dists),
+        'different_copy_count': len(diff_dists),
+    }
+    if same_dists:
+        summary['same_copy_min'] = round(min(same_dists), 4)
+        summary['same_copy_max'] = round(max(same_dists), 4)
+        summary['same_copy_mean'] = round(float(np.mean(same_dists)), 4)
+    if diff_dists:
+        summary['different_copy_min'] = round(min(diff_dists), 4)
+        summary['different_copy_max'] = round(max(diff_dists), 4)
+        summary['different_copy_mean'] = round(float(np.mean(diff_dists)), 4)
+    if same_dists and diff_dists:
+        gap = min(diff_dists) - max(same_dists)
+        summary['gap'] = round(gap, 4)
+        summary['overlap'] = gap < 0
+        if gap > 0:
+            summary['suggested_threshold'] = round(
+                max(same_dists) + gap / 2, 4)
+
+    return {
+        'fingerprints': {n: {k: v for k, v in fp.items() if k != 'vector'}
+                         for n, fp in fingerprints.items()},
+        'vectors': {n: fp['vector'] for n, fp in fingerprints.items()},
+        'pairs': pairs,
+        'summary': summary,
+    }

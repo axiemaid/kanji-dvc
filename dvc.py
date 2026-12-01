@@ -28,13 +28,17 @@ import cv2
 
 # Local modules
 from align import find_kanji, align_to_reference
-from patterns import extract_patterns, save_patterns, load_patterns, correlate, cross_color_offset, compare_all_patterns, create_pattern_map, create_overlay_map
+from patterns import (extract_patterns, save_patterns, load_patterns,
+                        correlate, cross_color_offset, compare_all_patterns,
+                        create_pattern_map, create_overlay_map,
+                        extract_fingerprint, fingerprint_vector, fingerprint_distance,
+                        compare_fingerprints)
 
 # Defaults
 ROOT = os.path.dirname(os.path.abspath(__file__))
 INBOX = os.path.join(ROOT, 'inbox')
 OUTPUT = os.path.join(ROOT, 'output')
-TEMPLATES = os.path.join(ROOT, '..', 'kanji-finder', 'templates')
+TEMPLATES = os.path.join(ROOT, 'templates')
 
 TARGET_KANJI_W = 400
 CROP_SIZE = 1200
@@ -95,6 +99,10 @@ def process_image(img_path, basename, templates_dir, verbose=False):
     create_pattern_map(patterns, mask, os.path.join(OUTPUT, f'{basename}-patternmap.png'))
     create_overlay_map(patterns, mask, os.path.join(OUTPUT, f'{basename}-overlay.png'))
 
+    # Extract fingerprint: Y-vs-K and M-vs-K offsets
+    fp = extract_fingerprint(patterns, mask)
+    fp_vec = fingerprint_vector(fp) if fp else None
+
     result = {
         'basename': basename,
         'success': True,
@@ -107,6 +115,11 @@ def process_image(img_path, basename, templates_dir, verbose=False):
         'confidence': round(conf, 4),
         'method': method,
         'pattern_stats': meta['stats'],
+        'fingerprint': {
+            'yellow_vs_k': fp.get('yellow_vs_k') if fp else None,
+            'magenta_vs_k': fp.get('magenta_vs_k') if fp else None,
+            'vector': fp_vec,
+        } if fp else None,
     }
 
     if verbose:
@@ -190,55 +203,64 @@ def main():
                     if data.get('success'):
                         results[data['basename']] = data
 
-    # Run comparison
+    # Run fingerprint comparison
     print(f"\n{'='*70}")
-    print(f"PATTERN CORRELATION — {len(results)} images")
+    print(f"FINGERPRINT COMPARISON — {len(results)} images")
     print(f"{'='*70}\n")
 
-    report = run_comparison(results)
+    # Determine same-card groups from the data we have
+    # microscope-straight-1, microscope-straight-2, microscope-angle-1 = same physical card
+    # IMG_004 = different physical card, same card code
+    # phone-camera = same physical card as microscope ones, different capture device
+    same_card_groups = {
+        'card_A': [n for n in results if n.startswith('microscope-') or n == 'phone-camera'],
+        'card_B': [n for n in results if n.startswith('IMG_004')],
+    }
 
-    # Print pair summary
-    pairs = report.get('pairs_sorted', [])
+    fp_report = compare_fingerprints(args.output, same_card_groups)
+
+    # Print fingerprint table
+    print("FINGERPRINT TABLE (Y-vs-K dx, dy | M-vs-K dx, dy):")
+    print(f"  {'Image':<40} {'Ydx':>8} {'Ydy':>8} {'Mdx':>8} {'Mdy':>8}")
+    print("  " + "-" * 78)
+    for name in sorted(fp_report['vectors'].keys()):
+        vec = fp_report['vectors'][name]
+        print(f"  {name:<40} {vec[0]:>8.3f} {vec[1]:>8.3f} {vec[2]:>8.3f} {vec[3]:>8.3f}")
+
+    # Print pairwise distances
+    pairs = fp_report.get('pairs', [])
     if pairs:
-        print(f"{'Pair':<55} {'NCC':>7} {'Angle':>7} {'Yellow':>7} {'Mag':>7} {'Cyan':>7} {'Black':>7} {'Verdict':>10}")
-        print("-" * 118)
+        print(f"\nPAIRWISE DISTANCES (sorted by Euclidean distance):")
+        print(f"  {'Pair':<55} {'Distance':>10} {'Label':>15}")
+        print("  " + "-" * 85)
         for p in pairs:
             pair_str = f"{p['a']} vs {p['b']}"
             if len(pair_str) > 53:
                 pair_str = pair_str[:50] + "..."
-            print(f"{pair_str:<55} {p['ncc']:>7.3f} {p.get('angle', 0):>7.2f} {p['yellow_ncc']:>7.3f} "
-                  f"{p['magenta_ncc']:>7.3f} {p['cyan_ncc']:>7.3f} {p['black_ncc']:>7.3f} "
-                  f"{p['verdict']:>10}")
+            print(f"  {pair_str:<55} {p['distance']:>10.4f} {p['label']:>15}")
 
-        print(f"\nSummary: {report.get('summary', {})}")
-
-        # Cross-color offsets
-        offsets = report.get('cross_color_offsets', {})
-        if offsets:
-            print(f"\n{'='*70}")
-            print("PLATE REGISTRATION OFFSETS (cross-color)")
-            print(f"{'='*70}\n")
-
-            pair_names = list(offsets.keys())
-            for i in range(0, len(pair_names), 2):
-                a = pair_names[i]
-                if i+1 < len(pair_names):
-                    b = pair_names[i+1]
-                    off_a = offsets[a].get(b, {})
-                    if off_a:
-                        print(f"  {a} vs {b}:")
-                        for pair_key, data in off_a.items():
-                            diff = data.get('offset_distance', 0)
-                            a_off = data.get('a_offset', [0,0])
-                            b_off = data.get('b_offset', [0,0])
-                            print(f"    {pair_key:>20}: A={a_off} B={b_off} diff={diff}px")
+        # Summary
+        s = fp_report.get('summary', {})
+        print(f"\nSUMMARY:")
+        print(f"  Images: {s.get('image_count', 0)}")
+        print(f"  Same-copy pairs:     {s.get('same_copy_count', 0)}  "
+              f"range [{s.get('same_copy_min', '?')}, {s.get('same_copy_max', '?')}]  "
+              f"mean {s.get('same_copy_mean', '?')}")
+        print(f"  Different-copy pairs: {s.get('different_copy_count', 0)}  "
+              f"range [{s.get('different_copy_min', '?')}, {s.get('different_copy_max', '?')}]  "
+              f"mean {s.get('different_copy_mean', '?')}")
+        if 'gap' in s:
+            gap_status = "OVERLAP" if s.get('overlap') else f"gap={s['gap']}"
+            print(f"  Separation: {gap_status}")
+            if 'suggested_threshold' in s:
+                print(f"  Suggested threshold: {s['suggested_threshold']}")
     else:
         print("Not enough images to compare.")
 
     # Save full report
     report_path = os.path.join(args.output, 'comparison-report.json')
     with open(report_path, 'w') as f:
-        json.dump(report, f, indent=2, default=str)
+        json.dump(fp_report, f, indent=2, default=str)
     print(f"\nFull report saved to: {report_path}")
 
 
