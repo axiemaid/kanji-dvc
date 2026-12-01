@@ -3,528 +3,310 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Kanji DVC — Pattern Analysis</title>
+<title>Halftone Layers</title>
 <style>
 * { margin: 0; padding: 0; box-sizing: border-box; }
 :root {
   --bg: #0d1117; --surface: #161b22; --border: #30363d;
-  --text: #e6edf3; --dim: #8b949e; --accent: #58a6ff; --green: #3fb950;
-  --yellow: #f0cc00; --magenta: #ff44ff; --cyan: #00e0e0; --red: #f85149;
+  --text: #e6edf3; --dim: #8b949e; --accent: #58a6ff;
+  --yellow: #e3b341; --magenta: #db61a2; --cyan: #39c5cf; --black: #c9d1d9;
 }
 body {
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  background: var(--bg); color: var(--text); height: 100vh; overflow: hidden;
+  background: var(--bg); color: var(--text);
+  min-height: 100vh;
 }
 #app { display: flex; height: 100vh; }
 
 /* Sidebar */
 #sidebar {
-  width: 300px; min-width: 300px; background: var(--surface);
-  border-right: 1px solid var(--border); display: flex; flex-direction: column;
+  width: 280px; min-width: 280px;
+  background: var(--surface); border-right: 1px solid var(--border);
+  display: flex; flex-direction: column; overflow: hidden;
 }
-.sidebar-header { padding: 16px; border-bottom: 1px solid var(--border); }
-.sidebar-header h1 { font-size: 17px; }
-.sidebar-header p { font-size: 11px; color: var(--dim); margin-top: 4px; }
-.sidebar-section { padding: 12px 16px; border-bottom: 1px solid var(--border); flex: 1; overflow-y: auto; }
-.sidebar-section h2 { font-size: 11px; text-transform: uppercase; color: var(--dim); margin-bottom: 8px; letter-spacing: 0.5px; }
+.sidebar-header {
+  padding: 16px; border-bottom: 1px solid var(--border);
+}
+.sidebar-header h1 { font-size: 14px; font-weight: 600; }
+.sidebar-header .sub { font-size: 12px; color: var(--dim); margin-top: 2px; }
+#file-list {
+  flex: 1; overflow-y: auto; padding: 8px;
+}
 .file-item {
-  display: flex; align-items: center; gap: 10px; padding: 8px;
-  border-radius: 6px; cursor: pointer; margin-bottom: 4px; transition: background 0.15s;
+  display: flex; align-items: center; gap: 10px;
+  padding: 8px 10px; border-radius: 8px; cursor: pointer;
+  margin-bottom: 4px; transition: background 0.15s;
 }
-.file-item:hover { background: #1f262e; }
-.file-item.active { background: #1f6feb; }
-.file-item img { width: 40px; height: 40px; border-radius: 4px; object-fit: cover; }
+.file-item:hover { background: rgba(255,255,255,0.04); }
+.file-item.active { background: rgba(88,166,255,0.12); }
+.file-item img {
+  width: 48px; height: 48px; object-fit: cover; border-radius: 6px;
+  background: #000; border: 1px solid var(--border);
+}
 .file-item .info { flex: 1; min-width: 0; }
-.file-item .name { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.file-item .meta { font-size: 10px; color: var(--dim); }
-.inbox-path { font-size: 10px; color: var(--dim); font-family: monospace; word-break: break-all; margin-bottom: 8px; }
+.file-item .name { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.file-item .meta { font-size: 11px; color: var(--dim); margin-top: 1px; }
+.file-item.failed .name { color: var(--dim); text-decoration: line-through; }
 
 /* Main */
-#main { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
-.topbar {
+#main {
+  flex: 1; overflow-y: auto; padding: 24px 32px;
+}
+.empty {
+  display: flex; align-items: center; justify-content: center;
+  height: 100%; color: var(--dim); font-size: 14px;
+}
+
+/* Image card */
+.layer-section {
+  margin-bottom: 32px;
+}
+.layer-section h2 {
+  font-size: 13px; font-weight: 600; color: var(--dim);
+  text-transform: uppercase; letter-spacing: 0.5px;
+  margin-bottom: 10px;
+}
+.layer-grid {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
+  gap: 16px;
+}
+.layer-card {
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: 10px; overflow: hidden;
+}
+.layer-card .img-wrap {
+  background: #000; display: flex; align-items: center; justify-content: center;
+  min-height: 200px;
+}
+.layer-card img {
+  width: 100%; height: auto; display: block;
+}
+.layer-card .label {
+  padding: 10px 14px; font-size: 13px;
   display: flex; justify-content: space-between; align-items: center;
-  padding: 10px 20px; border-bottom: 1px solid var(--border); background: var(--surface);
 }
-.tabs { display: flex; gap: 4px; }
-.tab {
-  padding: 7px 16px; border-radius: 6px; border: 1px solid transparent;
-  background: transparent; color: var(--dim); font-size: 13px; cursor: pointer; transition: all 0.15s;
+.layer-card .label .name { font-weight: 500; }
+.layer-card .label .stats { color: var(--dim); font-size: 12px; }
+.color-dot {
+  display: inline-block; width: 8px; height: 8px; border-radius: 50%;
+  margin-right: 6px; vertical-align: middle;
 }
-.tab:hover { color: var(--text); }
-.tab.active { background: var(--bg); border-color: var(--border); color: var(--text); }
-.btn {
-  padding: 6px 14px; border-radius: 6px; border: 1px solid var(--border);
-  background: var(--bg); color: var(--text); font-size: 12px; cursor: pointer; transition: all 0.15s;
+.dot-yellow { background: var(--yellow); }
+.dot-magenta { background: var(--magenta); }
+.dot-cyan { background: var(--cyan); }
+.dot-black { background: var(--black); }
+
+/* Header bar */
+.header-bar {
+  display: flex; align-items: center; justify-content: space-between;
+  margin-bottom: 24px;
 }
-.btn:hover { border-color: var(--accent); }
-.btn-primary { background: #1f6feb; border-color: #1f6feb; }
-.btn:disabled { opacity: 0.4; cursor: not-allowed; }
+.header-bar h1 { font-size: 20px; font-weight: 600; }
+.header-bar .meta { font-size: 13px; color: var(--dim); }
 .badge {
-  padding: 3px 10px; border-radius: 12px; font-size: 11px; font-weight: 500;
+  display: inline-block; padding: 2px 8px; border-radius: 12px;
+  font-size: 11px; font-weight: 500;
 }
-.badge.idle { background: var(--bg); color: var(--dim); }
-.badge.working { background: rgba(210,153,34,0.2); color: #d29922; }
-.badge.done { background: rgba(63,185,80,0.2); color: var(--green); }
+.badge-ok { background: rgba(63,185,80,0.15); color: #3fb950; }
+.badge-fail { background: rgba(248,81,73,0.15); color: #f85149; }
 
-.content { flex: 1; overflow-y: auto; padding: 20px; }
+/* Full-width layer */
+.layer-card.full { grid-column: 1 / -1; }
+.layer-card.full .img-wrap { min-height: 300px; }
 
-/* Gallery */
-.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; }
-.card {
-  background: var(--surface); border: 1px solid var(--border); border-radius: 8px;
-  overflow: hidden; cursor: pointer; transition: border-color 0.15s;
+/* Drop zone overlay */
+#drop-overlay {
+  position: fixed; inset: 0; background: rgba(13,17,23,0.85);
+  display: none; align-items: center; justify-content: center;
+  z-index: 100; pointer-events: none;
 }
-.card:hover { border-color: var(--accent); }
-.card img.cover { width: 100%; height: 160px; object-fit: cover; display: block; }
-.card-body { padding: 8px 12px; }
-.card-title { font-size: 12px; font-weight: 600; margin-bottom: 3px; }
-.card-meta { font-size: 10px; color: var(--dim); display: flex; gap: 8px; flex-wrap: wrap; }
-.color-dot { display: inline-flex; align-items: center; gap: 3px; }
-.color-dot::before { content: ''; width: 8px; height: 8px; border-radius: 50%; }
-.color-dot.y::before { background: var(--yellow); }
-.color-dot.m::before { background: var(--magenta); }
-.color-dot.k::before { background: var(--text); }
-
-/* Detail */
-.detail { max-width: 1000px; margin: 0 auto; }
-.detail h2 { font-size: 18px; margin-bottom: 14px; }
-.detail-stats { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 16px; }
-.stat { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 8px 14px; }
-.stat .label { font-size: 9px; color: var(--dim); text-transform: uppercase; }
-.stat .value { font-size: 15px; font-weight: 600; margin-top: 2px; }
-.pattern-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 16px; }
-.pattern-block { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 10px; }
-.pattern-block h3 { font-size: 10px; text-transform: uppercase; color: var(--dim); margin-bottom: 6px; display: flex; align-items: center; gap: 6px; }
-.pattern-block h3 .swatch { width: 10px; height: 10px; border-radius: 2px; }
-.pattern-block img { width: 100%; border-radius: 4px; display: block; background: #000; }
-.pattern-block .pstats { font-size: 10px; color: var(--dim); margin-top: 4px; display: flex; gap: 10px; }
-
-/* Comparison */
-.cmp-pair { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 14px; margin-bottom: 12px; }
-.cmp-pair-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
-.cmp-pair-name { font-size: 13px; font-weight: 600; }
-.cmp-pair-verdict { padding: 3px 10px; border-radius: 12px; font-size: 11px; font-weight: 600; }
-.verdict-same_card { background: rgba(63,185,80,0.2); color: var(--green); }
-.verdict-probable { background: rgba(210,153,34,0.2); color: #d29922; }
-.verdict-uncertain { background: rgba(219,109,40,0.2); color: #db6d28; }
-.verdict-different { background: rgba(248,81,73,0.2); color: var(--red); }
-.cmp-metrics { display: flex; gap: 16px; flex-wrap: wrap; }
-.cmp-metric { font-size: 11px; }
-.cmp-metric .mlabel { color: var(--dim); }
-.cmp-metric .mval { font-weight: 600; margin-left: 4px; }
-.cmp-offsets { margin-top: 10px; font-size: 11px; }
-.cmp-offsets table { border-collapse: collapse; width: 100%; }
-.cmp-offsets th { text-align: left; padding: 4px 8px; color: var(--dim); font-size: 10px; text-transform: uppercase; }
-.cmp-offsets td { padding: 4px 8px; border-top: 1px solid var(--border); }
-.offset-stable { color: var(--green); }
-.offset-shifted { color: var(--red); }
-
-.empty { text-align: center; padding: 60px 20px; color: var(--dim); }
-.empty p { font-size: 13px; margin-bottom: 6px; }
-
-.drop-overlay {
-  position: fixed; inset: 0; background: rgba(0,0,0,0.7); display: flex;
-  align-items: center; justify-content: center; z-index: 1000; opacity: 0;
-  pointer-events: none; transition: opacity 0.2s;
-}
-.drop-overlay.active { opacity: 1; pointer-events: all; }
-.drop-overlay div {
-  font-size: 20px; color: var(--accent); padding: 36px;
+#drop-overlay.active { display: flex; }
+#drop-overlay .text {
+  font-size: 18px; color: var(--accent);
   border: 2px dashed var(--accent); border-radius: 12px;
+  padding: 40px 60px;
 }
-.spinner {
-  display: inline-block; width: 14px; height: 14px;
-  border: 2px solid var(--border); border-top-color: var(--accent);
-  border-radius: 50%; animation: spin 0.8s linear infinite;
-}
-@keyframes spin { to { transform: rotate(360deg); } }
+
+/* Scrollbar */
 ::-webkit-scrollbar { width: 8px; }
-::-webkit-scrollbar-track { background: var(--bg); }
+::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
+::-webkit-scrollbar-thumb:hover { background: #484f58; }
 </style>
 </head>
 <body>
-
 <div id="app">
-  <aside id="sidebar">
+  <div id="sidebar">
     <div class="sidebar-header">
-      <h1>🔬 Kanji DVC</h1>
-      <p>Halftone pattern analysis</p>
+      <h1>Halftone Layers</h1>
+      <div class="sub">kanji-dvc viewer</div>
     </div>
-    <div class="sidebar-section">
-      <h2>Inbox <span id="inboxCount" style="color:var(--accent)">(0)</span></h2>
-      <p class="inbox-path">~/.openclaw/kanji-dvc/inbox/</p>
-      <div id="inboxList"></div>
-    </div>
-    <div class="sidebar-section" style="border-bottom:none">
-      <h2>Processed <span id="procCount" style="color:var(--accent)">(0)</span></h2>
-      <div id="processedList"></div>
-    </div>
-  </aside>
-
-  <main id="main">
-    <div class="topbar">
-      <div class="tabs">
-        <button class="tab active" onclick="showTab('gallery')">Gallery</button>
-        <button class="tab" onclick="showTab('compare')">Compare</button>
-      </div>
-      <div style="display:flex;gap:8px;align-items:center">
-        <button id="processBtn" class="btn btn-primary" onclick="processAll()">⚡ Process Inbox</button>
-        <button class="btn" onclick="refresh()">🔄 Refresh</button>
-        <span id="status" class="badge idle">Idle</span>
-      </div>
-    </div>
-    <div class="content" id="content"></div>
-  </main>
+    <div id="file-list"></div>
+  </div>
+  <div id="main">
+    <div class="empty">Select an image to view its layers</div>
+  </div>
 </div>
-
-<div class="drop-overlay"><div>📥 Drop images to process</div></div>
+<div id="drop-overlay"><div class="text">Drop images to upload</div></div>
 
 <script>
-const $ = s => document.querySelector(s);
-const $$ = s => document.querySelectorAll(s);
-let state = { inbox: [], processed: [], results: {}, active: null, tab: 'gallery', compareData: null };
-let lastSig = '';
+const state = { files: [], active: null };
 
-async function init() {
-  setupDrop();
-  await refresh();
-  setInterval(refresh, 4000);
-}
-
-function setStatus(text, type) {
-  const b = $('#status');
-  b.textContent = text;
-  b.className = `badge ${type}`;
-}
-
-function fmtSize(b) {
-  if (b < 1024) return b + ' B';
-  if (b < 1048576) return (b / 1024).toFixed(1) + ' KB';
-  return (b / 1048576).toFixed(1) + ' MB';
-}
-
-function makeSig(s) {
-  return JSON.stringify({
-    inbox: s.inbox.map(f => f.name),
-    processed: s.processed.map(p => p.name),
-  });
-}
-
-async function refresh() {
-  try {
-    const data = await fetch('/api/files').then(r => r.json());
-    state.inbox = data.inbox || [];
-    state.processed = data.processed || [];
-
-    for (const p of state.processed) {
-      if (!state.results[p.name]) {
-        try {
-          state.results[p.name] = await fetch(`/output/${p.name}-result.json`).then(r => r.json());
-        } catch(e) {}
-      }
-    }
-
-    const sig = makeSig(state);
-    if (sig === lastSig) return;
-    lastSig = sig;
-
-    renderSidebar();
-    renderContent();
-  } catch(e) { console.error('refresh error', e); }
+async function loadFiles() {
+  const res = await fetch('/api/files');
+  const data = await res.json();
+  state.files = data.processed;
+  renderSidebar();
 }
 
 function renderSidebar() {
-  $('#inboxCount').textContent = `(${state.inbox.length})`;
-  $('#procCount').textContent = `(${state.processed.length})`;
-
-  const inboxHtml = state.inbox.map(f => `
-    <div class="file-item" onclick="selectInbox('${f.name}')">
-      <img src="/api/image/${f.name}">
-      <div class="info"><div class="name">${f.name}</div><div class="meta">${fmtSize(f.size)} · pending</div></div>
-    </div>`).join('');
-  $('#inboxList').innerHTML = inboxHtml || '<p style="color:var(--dim);font-size:11px;padding:8px">Empty — drop images</p>';
-
-  const procHtml = state.processed.map(p => {
-    const r = state.results[p.name];
-    const scale = r && r.scale !== undefined ? `${r.scale}x` : '?';
-    const conf = r && r.confidence ? (r.confidence * 100).toFixed(0) + '%' : '?';
-    return `<div class="file-item ${state.active === p.name ? 'active' : ''}" onclick="selectProcessed('${p.name}')">
-      <img src="/output/${p.name}-pattern-yellow.png">
-      <div class="info"><div class="name">${p.name}</div><div class="meta">${scale} · ${conf}</div></div>
-    </div>`;
-  }).join('');
-  $('#processedList').innerHTML = procHtml || '<p style="color:var(--dim);font-size:11px;padding:8px">Nothing processed</p>';
-}
-
-function showTab(tab) {
-  state.tab = tab;
-  $$('.tab').forEach(t => t.classList.remove('active'));
-  $(`.tab:nth-child(${tab === 'gallery' ? 1 : 2})`).classList.add('active');
-  renderContent();
-}
-
-function renderContent() {
-  if (state.tab === 'compare') {
-    renderComparison();
-  } else if (state.active) {
-    renderDetail(state.active);
-  } else if (state.processed.length > 0) {
-    renderGallery();
-  } else {
-    $('#content').innerHTML = `<div class="empty">
-      <p>Drop images into <code style="color:var(--accent)">~/.openclaw/kanji-dvc/inbox/</code></p>
-      <p>Then click "Process Inbox"</p>
-    </div>`;
+  const el = document.getElementById('file-list');
+  if (!state.files.length) {
+    el.innerHTML = '<div style="padding:16px;color:var(--dim);font-size:13px">No processed images yet</div>';
+    return;
   }
-}
-
-function renderGallery() {
-  const cards = state.processed.map(p => {
-    const r = state.results[p.name];
-    const conf = r && r.confidence ? (r.confidence * 100).toFixed(0) + '%' : '?';
-    const scale = r && r.scale !== undefined ? `${r.scale}x` : '?';
-    const ps = r && r.pattern_stats || {};
-    const yInfo = ps.yellow ? `Y:${ps.yellow.nonzero_pct}%` : '';
-    const mInfo = ps.magenta ? `M:${ps.magenta.nonzero_pct}%` : '';
-    return `<div class="card" onclick="selectProcessed('${p.name}')">
-      <img class="cover" src="/output/${p.name}-aligned.png">
-      <div class="card-body">
-        <div class="card-title">${p.name}</div>
-        <div class="card-meta">
-          <span>${scale}</span><span>${conf}</span>
-          <span class="color-dot y">${yInfo}</span>
-          <span class="color-dot m">${mInfo}</span>
-        </div>
-      </div>
+  el.innerHTML = state.files.map(p => {
+    const cls = state.active === p.name ? 'active' : '';
+    const thumb = `/output/${p.name}-pattern-black.png`;
+    return `<div class="file-item ${cls}" onclick="selectFile('${p.name}')">
+      <img src="${thumb}" onerror="this.style.visibility='hidden'">
+      <div class="info"><div class="name">${p.name}</div></div>
     </div>`;
   }).join('');
-  $('#content').innerHTML = `<div class="grid">${cards}</div>`;
 }
 
-function renderDetail(name) {
-  const r = state.results[name];
-  if (!r) { $('#content').innerHTML = '<div class="empty"><p>Loading...</p></div>'; return; }
+async function selectFile(name) {
+  state.active = name;
+  renderSidebar();
+  const main = document.getElementById('main');
+  main.innerHTML = '<div class="empty">Loading...</div>';
 
-  if (!r.success) {
-    $('#content').innerHTML = `<div class="detail">
-      <h2>${name}</h2>
-      <div class="detail-stats">
-        <div class="stat"><div class="label">Status</div><div class="value" style="color:var(--red)">Failed</div></div>
-        <div class="stat"><div class="label">Error</div><div class="value" style="font-size:12px">${r.error || '?'}</div></div>
+  // Load result JSON
+  let result = null;
+  try {
+    const res = await fetch(`/output/${name}-result.json`);
+    result = await res.json();
+  } catch (e) {}
+
+  if (result && !result.success) {
+    main.innerHTML = `
+      <div class="header-bar">
+        <div><h1>${name}</h1></div>
+        <div><span class="badge badge-fail">FAILED</span></div>
       </div>
-    </div>`;
+      <div class="layer-section">
+        <div style="padding:40px;text-align:center;color:var(--dim)">
+          ${result.error || 'Processing failed'}
+        </div>
+      </div>`;
     return;
   }
 
-  const ps = r.pattern_stats || {};
-  function pstats(name) {
-    const s = ps[name];
-    if (!s) return '';
-    return `<div class="pstats">
-      <span>mean:${s.mean}</span><span>std:${s.std}</span><span>nz:${s.nonzero_pct}%</span>
+  const ps = result?.pattern_stats || {};
+  const conf = result?.confidence ? (result.confidence * 100).toFixed(0) + '%' : '?';
+  const scale = result?.scale ? result.scale + 'x' : '?';
+
+  function layerCard(title, imgPath, statKey, dotClass, full) {
+    const s = ps[statKey];
+    const stats = s ? `mean ${s.mean.toFixed(1)} · ${s.nonzero_pct.toFixed(1)}% nz` : '';
+    return `<div class="layer-card ${full ? 'full' : ''}">
+      <div class="img-wrap"><img src="${imgPath}" loading="lazy"></div>
+      <div class="label">
+        <span class="name"><span class="color-dot ${dotClass}"></span>${title}</span>
+        <span class="stats">${stats}</span>
+      </div>
     </div>`;
   }
 
-  const swatches = { yellow: 'var(--yellow)', magenta: 'var(--magenta)', cyan: 'var(--cyan)', black: 'var(--text)' };
-
-  $('#content').innerHTML = `<div class="detail">
-    <h2>${name}</h2>
-    <div class="detail-stats">
-      <div class="stat"><div class="label">Confidence</div><div class="value" style="color:var(--green)">${(r.confidence * 100).toFixed(1)}%</div></div>
-      <div class="stat"><div class="label">Scale</div><div class="value">${r.scale || '?'}x</div></div>
-      <div class="stat"><div class="label">Aligned</div><div class="value">${r.aligned_size ? r.aligned_size[0] + 'px' : '?'}</div></div>
-    </div>
-    <div class="pattern-block" style="margin-bottom:12px">
-      <h3>Aligned Image</h3>
-      <img src="/output/${name}-aligned.png">
-    </div>
-    <div class="pattern-block" style="margin-bottom:12px">
-      <h3>Pattern Map (all colors, 2×2)</h3>
-      <img src="/output/${name}-patternmap.png">
-    </div>
-    <div class="pattern-block" style="margin-bottom:12px">
-      <h3>Overlay (all colors combined)</h3>
-      <img src="/output/${name}-overlay.png">
-    </div>
-    <div class="pattern-grid">
-      <div class="pattern-block">
-        <h3><span class="swatch" style="background:${swatches.yellow}"></span> Yellow Pattern</h3>
-        <img src="/output/${name}-pattern-yellow.png">
-        ${pstats('yellow')}
+  main.innerHTML = `
+    <div class="header-bar">
+      <div>
+        <h1>${name}</h1>
+        <div class="meta">${result?.image_size?.[0] || '?'}×${result?.image_size?.[1] || '?'} · ${scale} · ${conf} conf</div>
       </div>
-      <div class="pattern-block">
-        <h3><span class="swatch" style="background:${swatches.magenta}"></span> Magenta Pattern</h3>
-        <img src="/output/${name}-pattern-magenta.png">
-        ${pstats('magenta')}
-      </div>
-      <div class="pattern-block">
-        <h3><span class="swatch" style="background:${swatches.cyan}"></span> Cyan Pattern</h3>
-        <img src="/output/${name}-pattern-cyan.png">
-        ${pstats('cyan')}
-      </div>
-      <div class="pattern-block">
-        <h3><span class="swatch" style="background:${swatches.black}"></span> Black Pattern</h3>
-        <img src="/output/${name}-pattern-black.png">
-        ${pstats('black')}
-      </div>
+      <div><span class="badge badge-ok">PROCESSED</span></div>
     </div>
-  </div>`;
-}
 
-async function renderComparison() {
-  state.active = null;
-  $('#content').innerHTML = '<div class="empty"><p>Loading comparison...</p></div>';
-
-  try {
-    const data = await fetch('/api/compare').then(r => r.json());
-    state.compareData = data;
-
-    const pairs = data.pairs_sorted || [];
-    if (!pairs.length) {
-      $('#content').innerHTML = '<div class="empty"><p>Need ≥2 processed images to compare.</p></div>';
-      return;
-    }
-
-    const s = data.summary || {};
-
-    let html = `<div class="detail">
-      <h2>📊 Pattern Correlation</h2>
-      <div class="detail-stats">
-        <div class="stat"><div class="label">Images</div><div class="value">${s.count}</div></div>
-        <div class="stat"><div class="label">Highest NCC</div><div class="value" style="color:var(--green)">${s.highest_ncc || 0}</div></div>
-        <div class="stat"><div class="label">Lowest NCC</div><div class="value" style="color:var(--red)">${s.lowest_ncc || 0}</div></div>
-        <div class="stat"><div class="label">Best Pair</div><div class="value" style="font-size:12px">${s.highest_pair || '?'}</div></div>
-      </div>`;
-
-    // Pair cards
-    pairs.forEach(p => {
-      const vc = p.verdict || 'unknown';
-      const verdictClass = `verdict-${vc}`;
-      html += `<div class="cmp-pair">
-        <div class="cmp-pair-header">
-          <div class="cmp-pair-name">${p.a} vs ${p.b}</div>
-          <div class="cmp-pair-verdict ${verdictClass}">${vc}</div>
+    <div class="layer-section">
+      <h2>Aligned</h2>
+      <div class="layer-grid">
+        <div class="layer-card full">
+          <div class="img-wrap"><img src="/output/${name}-aligned.png" loading="lazy"></div>
+          <div class="label"><span class="name">Aligned Image</span><span class="stats">1200×1200 canonical frame</span></div>
         </div>
-        <div class="cmp-metrics">
-          <div class="cmp-metric"><span class="mlabel">NCC:</span><span class="mval" style="color:${p.ncc >= 0.5 ? 'var(--green)' : p.ncc >= 0.3 ? '#d29922' : 'var(--red)'}">${p.ncc}</span></div>
-          <div class="cmp-metric"><span class="mlabel">Angle:</span><span class="mval">${p.angle || 0}°</span></div>
-          <div class="cmp-metric"><span class="mlabel">Yellow:</span><span class="mval" style="color:var(--yellow)">${p.yellow_ncc}</span></div>
-          <div class="cmp-metric"><span class="mlabel">Magenta:</span><span class="mval" style="color:var(--magenta)">${p.magenta_ncc}</span></div>
-          <div class="cmp-metric"><span class="mlabel">Cyan:</span><span class="mval" style="color:var(--cyan)">${p.cyan_ncc}</span></div>
-          <div class="cmp-metric"><span class="mlabel">Black:</span><span class="mval">${p.black_ncc}</span></div>
-        </div>`;
-
-      // Plate registration offsets for this pair
-      const offsets = (data.cross_color_offsets || {})[p.a] || {};
-      const pairOffsets = offsets[p.b] || {};
-      if (Object.keys(pairOffsets).length) {
-        html += `<div class="cmp-offsets"><table><thead><tr>
-          <th>Color Pair</th><th>A offset (px)</th><th>B offset (px)</th><th>Diff (px)</th>
-        </tr></thead><tbody>`;
-        for (const [key, od] of Object.entries(pairOffsets)) {
-          const dist = od.offset_distance;
-          const cls = dist < 1.0 ? 'offset-stable' : dist < 3.0 ? '' : 'offset-shifted';
-          html += `<tr>
-            <td>${key}</td>
-            <td>[${od.a_offset.join(', ')}]</td>
-            <td>[${od.b_offset.join(', ')}]</td>
-            <td class="${cls}">${dist}</td>
-          </tr>`;
-        }
-        html += `</tbody></table></div>`;
-      }
-
-      html += `</div>`;
-    });
-
-    html += `<div class="pattern-block" style="margin-top:16px">
-      <h3>Interpretation</h3>
-      <p style="font-size:11px;color:var(--dim);line-height:1.6">
-        <b>NCC</b> = Normalized cross-correlation (−1 to 1). High = patterns align.<br>
-        <b>Plate offsets</b> = spatial offset between color plates (yellow↔magenta, etc.).<br>
-        <span style="color:var(--green)">Green offset diff</span> = stable across images (same registration).<br>
-        <span style="color:var(--red)">Red offset diff</span> = shifted between images (different registration = different physical card).<br>
-        Same card rescans → offsets barely move (&lt;1px). Different cards → offsets differ more.
-      </p>
-    </div></div>`;
-
-    $('#content').innerHTML = html;
-  } catch(e) {
-    $('#content').innerHTML = `<div class="empty"><p style="color:var(--red)">Error: ${e.message}</p></div>`;
-  }
-}
-
-window.selectInbox = function(name) {
-  state.active = null;
-  showTab('gallery');
-  $('#content').innerHTML = `<div class="detail">
-    <h2>${name}</h2>
-    <div class="pattern-block">
-      <h3>Source (not yet processed)</h3>
-      <img src="/api/image/${name}">
+      </div>
     </div>
-    <p style="color:var(--dim);text-align:center;padding:20px">Click "Process Inbox" to align + extract patterns</p>
-  </div>`;
-};
 
-window.selectProcessed = function(name) {
-  state.active = name;
-  showTab('gallery');
-  $$('.file-item').forEach(el => el.classList.remove('active'));
-  renderDetail(name);
-};
+    <div class="layer-section">
+      <h2>Composite Maps</h2>
+      <div class="layer-grid">
+        <div class="layer-card full">
+          <div class="img-wrap"><img src="/output/${name}-patternmap.png" loading="lazy"></div>
+          <div class="label"><span class="name">Pattern Map (2×2)</span><span class="stats">All channels side by side</span></div>
+        </div>
+        <div class="layer-card full">
+          <div class="img-wrap"><img src="/output/${name}-overlay.png" loading="lazy"></div>
+          <div class="label"><span class="name">Color Overlay</span><span class="stats">All channels combined</span></div>
+        </div>
+      </div>
+    </div>
 
-window.showTab = showTab;
+    <div class="layer-section">
+      <h2>Color Channels</h2>
+      <div class="layer-grid">
+        ${layerCard('Yellow', `/output/${name}-pattern-yellow.png`, 'yellow', 'dot-yellow')}
+        ${layerCard('Magenta', `/output/${name}-pattern-magenta.png`, 'magenta', 'dot-magenta')}
+        ${layerCard('Cyan', `/output/${name}-pattern-cyan.png`, 'cyan', 'dot-cyan')}
+        ${layerCard('Black', `/output/${name}-pattern-black.png`, 'black', 'dot-black')}
+      </div>
+    </div>
 
-async function processAll() {
-  if (state.inbox.length === 0) { setStatus('No images in inbox', 'idle'); return; }
-  setStatus(`Processing ${state.inbox.length}...`, 'working');
-  $('#processBtn').disabled = true;
-  $('#processBtn').innerHTML = '<span class="spinner"></span> Processing...';
+    <div class="layer-section">
+      <h2>Mask</h2>
+      <div class="layer-grid">
+        <div class="layer-card">
+          <div class="img-wrap"><img src="/output/${name}-mask.png" loading="lazy"></div>
+          <div class="label"><span class="name">Validity Mask</span><span class="stats">White = real content</span></div>
+        </div>
+      </div>
+    </div>
+  `;
+}
 
-  try {
-    const result = await fetch('/api/process-all', { method: 'POST' }).then(r => r.json());
-    const ok = (result.results || []).filter(r => r.success).length;
-    const fail = (result.results || []).filter(r => !r.success).length;
-    setStatus(`${ok} done${fail ? `, ${fail} failed` : ''}`, fail ? 'idle' : 'done');
-  } catch(e) {
-    setStatus('Error', 'idle');
+/* Drag and drop upload */
+let dragCounter = 0;
+window.addEventListener('dragenter', e => {
+  e.preventDefault();
+  dragCounter++;
+  document.getElementById('drop-overlay').classList.add('active');
+});
+window.addEventListener('dragleave', e => {
+  dragCounter--;
+  if (dragCounter <= 0) {
+    dragCounter = 0;
+    document.getElementById('drop-overlay').classList.remove('active');
   }
+});
+window.addEventListener('dragover', e => e.preventDefault());
+window.addEventListener('drop', async e => {
+  e.preventDefault();
+  dragCounter = 0;
+  document.getElementById('drop-overlay').classList.remove('active');
+  const files = [...e.dataTransfer.files].filter(f => /\.(jpg|jpeg|png|bmp|webp|heic)$/i.test(f.name));
+  for (const file of files) {
+    await fetch('/api/upload', {
+      method: 'POST',
+      headers: { 'x-filename': file.name },
+      body: file
+    });
+  }
+  if (files.length) {
+    await fetch('/api/process-all', { method: 'POST' });
+    await loadFiles();
+  }
+});
 
-  $('#processBtn').disabled = false;
-  $('#processBtn').textContent = '⚡ Process Inbox';
-  await refresh();
-  setTimeout(() => setStatus('Idle', 'idle'), 3000);
-}
-
-function setupDrop() {
-  const overlay = $('.drop-overlay');
-  let dc = 0;
-  window.addEventListener('dragenter', e => { e.preventDefault(); dc++; overlay.classList.add('active'); });
-  window.addEventListener('dragleave', e => { e.preventDefault(); dc--; if (!dc) overlay.classList.remove('active'); });
-  window.addEventListener('dragover', e => e.preventDefault());
-  window.addEventListener('drop', async e => {
-    e.preventDefault(); dc = 0;
-    overlay.classList.remove('active');
-    const files = Array.from(e.dataTransfer.files).filter(f => /\.(jpg|jpeg|png|bmp|webp|heic)$/i.test(f.name));
-    if (!files.length) return;
-    setStatus(`Uploading ${files.length} files...`, 'working');
-    for (const file of files) {
-      const buffer = await file.arrayBuffer();
-      await fetch('/api/upload', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/octet-stream', 'X-Filename': file.name },
-        body: buffer
-      });
-    }
-    setStatus('Uploaded', 'done');
-    await refresh();
-    setTimeout(() => setStatus('Idle', 'idle'), 2000);
-  });
-}
-
-init();
+loadFiles();
 </script>
 </body>
 </html>

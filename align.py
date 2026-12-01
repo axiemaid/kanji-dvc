@@ -1,9 +1,14 @@
 """
-Alignment module — find kanji 郎 (translation + scale only), align to canonical frame.
+Alignment module — find kanji 郎 and align to canonical frame.
 
-Rotation is NOT corrected here. It's handled at comparison time using all
-the dot patterns as alignment reference — hundreds of dots voting on the
-best angle is far more precise than one fuzzy template match.
+Two-stage search:
+  1. Fast pass: multi-scale template matching at 0° (no rotation)
+  2. Fallback: multi-scale + multi-rotation if fast pass fails
+
+Rotation is NOT corrected during alignment. It's handled at comparison
+time using all the dot patterns as alignment reference — hundreds of
+dots voting on the best angle is far more precise than one fuzzy
+template match.
 
 Usage:
     from align import find_kanji, align_to_reference
@@ -18,18 +23,21 @@ import cv2
 
 def find_kanji(img_bgr, templates_dir,
                scales=(0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.1, 1.2, 1.5, 2.0),
-               max_dim=1920):
+               max_dim=1920,
+               fallback_angles=(-20, -16, -12, -8, -4, -2, 2, 4, 8, 12, 16, 20)):
     """
-    Find kanji 郎 using multi-scale template matching (no rotation search).
+    Find kanji 郎 using multi-scale template matching.
 
-    Fast: 10 scales × N templates, no angle brute force.
-    Returns position and scale only. Rotation is left for comparison time.
+    Stage 1: Fast — 10 scales × N templates at 0° only.
+    Stage 2: Fallback — if stage 1 confidence < 0.4, retry with rotation
+             search across fallback_angles.
 
     Args:
         img_bgr: Image as BGR numpy array (cv2 format)
         templates_dir: Directory with reference kanji crops (upright)
         scales: Tuple of scale factors to try
         max_dim: Max image dimension before downscaling (for speed)
+        fallback_angles: Rotation angles to try if 0° fails (degrees)
 
     Returns:
         bbox: (x1, y1, x2, y2) kanji bounding box in original image
@@ -40,52 +48,87 @@ def find_kanji(img_bgr, templates_dir,
     gray = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2GRAY) if img_bgr.ndim == 3 else img_bgr.copy()
     h, w = gray.shape
 
-    # Downscale large images to keep template matching fast
-    scale_down = 1.0
+    # For large images, try both downscaled (fast) and full resolution
+    # The kanji can be too small to match after aggressive downscaling
+    images_to_search = [(gray, 1.0)]
     if max(h, w) > max_dim:
         scale_down = max_dim / max(h, w)
-        gray = cv2.resize(gray, None, fx=scale_down, fy=scale_down,
-                           interpolation=cv2.INTER_AREA)
-        h, w = gray.shape
-
-    best = None  # (score, bbox, scale, method)
+        gray_small = cv2.resize(gray, None, fx=scale_down, fy=scale_down,
+                                interpolation=cv2.INTER_AREA)
+        images_to_search = [(gray_small, scale_down), (gray, 1.0)]
 
     if not os.path.exists(templates_dir):
         return None, 0.0, 0.0, 'no_templates'
 
+    # Load templates once
+    templates = []
     for tmpl_file in sorted(os.listdir(templates_dir)):
         if not tmpl_file.lower().endswith(('.png', '.jpg', '.jpeg')):
             continue
-
         tmpl = cv2.imread(os.path.join(templates_dir, tmpl_file), cv2.IMREAD_GRAYSCALE)
-        if tmpl is None:
-            continue
+        if tmpl is not None:
+            templates.append((tmpl_file, tmpl))
 
-        for s in scales:
-            scaled = cv2.resize(tmpl, None, fx=s, fy=s)
-            sh, sw = scaled.shape[:2]
-            if h < sh or w < sw:
-                continue
+    if not templates:
+        return None, 0.0, 0.0, 'no_templates'
 
-            result = cv2.matchTemplate(gray, scaled, cv2.TM_CCOEFF_NORMED)
-            _, max_val, _, max_loc = cv2.minMaxLoc(result)
+    def search(angles, target_img, sd):
+        best = None
+        ih, iw = target_img.shape[:2]
+        for tmpl_file, tmpl in templates:
+            for s in scales:
+                scaled = cv2.resize(tmpl, None, fx=s, fy=s)
+                sh, sw = scaled.shape[:2]
+                if ih < sh or iw < sw:
+                    continue
 
-            if best is None or max_val > best[0]:
-                rh, rw = scaled.shape[:2]
-                bbox = (max_loc[0], max_loc[1],
-                        max_loc[0] + rw, max_loc[1] + rh)
-                best = (max_val, bbox, s, f'{tmpl_file}@{s:.1f}x')
+                for angle in angles:
+                    if angle == 0:
+                        rotated = scaled
+                    else:
+                        M = cv2.getRotationMatrix2D((sw / 2.0, sh / 2.0), angle, 1.0)
+                        rotated = cv2.warpAffine(scaled, M, (sw, sh),
+                                                 borderMode=cv2.BORDER_REPLICATE)
+
+                    result = cv2.matchTemplate(target_img, rotated, cv2.TM_CCOEFF_NORMED)
+                    _, max_val, _, max_loc = cv2.minMaxLoc(result)
+
+                    if best is None or max_val > best[0]:
+                        rh, rw = rotated.shape[:2]
+                        bbox = (max_loc[0], max_loc[1],
+                                max_loc[0] + rw, max_loc[1] + rh)
+                        tag = f'{tmpl_file}@{s:.1f}x'
+                        if angle != 0:
+                            tag += f'@{angle}deg'
+                        best = (max_val, bbox, s, tag, sd)
+        return best
+
+    # Stage 1: fast — 0° only, on downscaled image first
+    best = None
+    for target_img, sd in images_to_search:
+        best = search([0], target_img, sd)
+        if best and best[0] >= 0.4:
+            break  # Good enough, stop
+
+    # Stage 2: fallback — search angles if fast pass failed
+    if best is None or best[0] < 0.4:
+        for target_img, sd in images_to_search:
+            best_fb = search(list(fallback_angles), target_img, sd)
+            if best_fb and (best is None or best_fb[0] > best[0]):
+                best = best_fb
+            if best and best[0] >= 0.4:
+                break
 
     if not best:
         return None, 0.0, 0.0, 'no_match'
 
-    score, bbox, scale, method = best
+    score, bbox, scale, method, sd = best
 
-    # Scale bbox back to original image coordinates if we downscaled
-    if scale_down != 1.0:
+    # Scale bbox back to original image coordinates if we searched on a downscaled image
+    if sd != 1.0:
         x1, y1, x2, y2 = bbox
-        bbox = (int(x1 / scale_down), int(y1 / scale_down),
-                int(x2 / scale_down), int(y2 / scale_down))
+        bbox = (int(x1 / sd), int(y1 / sd),
+                int(x2 / sd), int(y2 / sd))
 
     if score < 0.4:
         return None, scale, score, method
